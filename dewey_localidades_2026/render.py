@@ -6,14 +6,15 @@ Video reproducible (Python + FFmpeg) a partir de las ilustraciones de
 referencia de cada recinto (assets/campus/*.webp), SIN regenerarlas:
   * efecto boceto a lápiz → acuarela (procesamiento de imagen de la propia
     ilustración: trazo por "color dodge" + revelado con máscara orgánica)
-  * División Online: tarjeta de diseño (iconografía vectorial dibujada aquí)
-    que conecta los cuatro recintos
+  * División Online: campus en la nube (draw_cloud_campus.py, dibujado aquí con
+    el ADN de los edificios y el aula virtual en Canvas LMS) unido por hilos de
+    luz a los cuatro recintos: somos presenciales y online
   * cierre con el logo oficial (vector del PDF «Libretas», rasterizado a 1200 ppi
     y reducido de forma proporcional; sin recolorear)
   * música original (music_localidades.py)
 
-Uso: python3 render.py [--out output] [--stills 2,10.5,...]
-Salida: DU_Localidades_Navidad_2026_1920x1080.mp4
+Uso: python3 render.py [--fmt h|v|both] [--out output] [--stills 2,10.5,...]
+Salida: DU_Localidades_Navidad_2026_1920x1080.mp4 y DU_Localidades_Navidad_2026_1080x1920.mp4
 """
 import argparse, math, os, subprocess, sys
 import numpy as np
@@ -22,6 +23,33 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 HERE = os.path.dirname(os.path.abspath(__file__))
 A = os.path.join(HERE, 'assets')
 W, H, FPS = 1920, 1080, 30
+FMT = 'h'
+# composición por formato (horizontal 16:9 / vertical 9:16)
+LAYOUT = {
+    'h': dict(size=(1920, 1080), box=(1660, 800), art_cy=470, label_y=952, travel=420,
+              cloud_c=(960, 425), cloud_w=760,
+              nodes=[(250, 290), (330, 650), (1670, 290), (1590, 650)], node_r=108,
+              title_y=905, sub_y=[988], header=None,
+              logo=(600, 330), l1=580, l2=650, nav=790),
+    'v': dict(size=(1080, 1920), box=(1400, 790), art_cy=880, label_y=1370, travel=300,
+              cloud_c=(540, 790), cloud_w=860,
+              nodes=[(150, 1300), (410, 1300), (670, 1300), (930, 1300)], node_r=100,
+              title_y=1560, sub_y=[1640, 1700], header=330,
+              logo=(760, 700), l1=1000, l2=1080, nav=1250),
+}
+SUB_ONLINE = {'h': ['Presencial y online: tu campus en la nube con Canvas LMS'],
+              'v': ['Presencial y online:', 'tu campus en la nube con Canvas LMS']}
+
+
+def setup(fmt):
+    global FMT, W, H, BOX, ART_CY, TRAVEL, L
+    FMT = fmt
+    L = LAYOUT[fmt]
+    W, H = L['size']
+    BOX, ART_CY, TRAVEL = L['box'], L['art_cy'], L['travel']
+
+
+L = LAYOUT['h']
 DURATION = 28.0
 
 IVORY = (0xFC, 0xF9, 0xF3)
@@ -31,10 +59,11 @@ INK = (0x26, 0x21, 0x1E)
 GRAPHITE = (0x5A, 0x52, 0x4A)
 
 CAMPUS = [  # archivo, nombre, línea de recorte (quita la placa con el nombre)
-    ('carolina', 'Carolina', 400),
-    ('hato_rey_acuarela', 'Hato Rey', None),   # desde la foto real (stylize_hato_rey.py)
-    ('manati', 'Manatí', 495),
-    ('juana_diaz', 'Juana Díaz', 520),
+    # ilustraciones finales 16:9 entregadas por Dewey (v2): se usan completas
+    ('carolina_v2', 'Carolina', None),
+    ('hato_rey_v2', 'Hato Rey', None),
+    ('manati_v2', 'Manatí', None),
+    ('juana_diaz_v2', 'Juana Díaz', None),
 ]
 SEG, OVL = 5.1, 1.2                 # duración por recinto y encadenado (viaje lateral continuo)
 TRAVEL = 420                        # px que recorre cada ilustración al entrar/salir
@@ -103,16 +132,17 @@ def paper():
     return Image.fromarray(base.clip(0, 255).astype(np.uint8)).convert('RGBA')
 
 
-def organic_field(seed, direction=True):
+def organic_field(seed, direction=True, size=None):
     """Campo 0..1 para revelados tipo acuarela (ruido multiescala + dirección)."""
+    w, h = size or (W, H)
     rng = np.random.default_rng(seed)
-    f = np.zeros((H, W), np.float32)
+    f = np.zeros((h, w), np.float32)
     for s, wgt in [(8, 0.55), (24, 0.3), (80, 0.15)]:
-        n = rng.random((s * H // W + 2, s + 2)).astype(np.float32)
-        f += wgt * np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((W, H), Image.BICUBIC), np.float32) / 255
+        n = rng.random((s * h // w + 2, s + 2)).astype(np.float32)
+        f += wgt * np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255
     f = (f - f.min()) / (f.max() - f.min())
     if direction:
-        xx = np.linspace(0, 1, W, dtype=np.float32)[None, :]
+        xx = np.linspace(0, 1, w, dtype=np.float32)[None, :]
         f = 0.55 * xx + 0.45 * f
         f = (f - f.min()) / (f.max() - f.min())
     return f
@@ -151,7 +181,7 @@ def feather_mask(w, h, edge=70):
     return Image.fromarray((m * 255).astype(np.uint8))
 
 
-BOX = (1660, 800)        # caja máxima de la ilustración en pantalla
+BOX = (1660, 800)        # caja máxima de la ilustración en pantalla (según formato)
 ART_CY = 470
 
 
@@ -210,7 +240,7 @@ class CampusLayer:
         cv.alpha_composite(sk)
         cv.alpha_composite(co)
         la = smooth((tau - 1.4) / 0.8) * alpha
-        paste(cv, self.label, (W / 2 + dx * 0.55, 952), la, 5 * (0.5 - ease(tau / SEG)))
+        paste(cv, self.label, (W / 2 + dx * 0.55, L['label_y']), la, 5 * (0.5 - ease(tau / SEG)))
 
 
 # ------------------------------------------------------------------ type
@@ -265,23 +295,59 @@ def text_img(runs, f, track=0):
 
 
 # ------------------------------------------------------------------ División Online
+class CloudCampus:
+    """Campus Online en la nube (assets/campus/online_nube.png, de draw_cloud_campus.py):
+    entra igual que los recintos, primero a lápiz y luego en acuarela."""
+
+    def __init__(self, width):
+        src = Image.open(os.path.join(A, 'campus', 'online_nube.png')).convert('RGBA')
+        k = width / src.width
+        self.size = (round(src.width * k), round(src.height * k))
+        big = src.resize(self.size, Image.LANCZOS)
+        self.color = big
+        flat = Image.new('RGBA', self.size, IVORY + (255,))
+        flat.alpha_composite(big)
+        sk = pencil(flat.convert('RGB'))
+        sk.putalpha(Image.fromarray((np.asarray(sk.split()[3], np.float32)
+                                     * np.asarray(big.split()[3], np.float32) / 255).astype(np.uint8)))
+        self.sketch = sk
+        self.field_s = organic_field(91, size=self.size)
+        self.field_c = organic_field(92, direction=False, size=self.size) * 0.6 + organic_field(93, size=self.size) * 0.4
+
+    def frame(self, cv, center, tau, alpha, dy=0.0):
+        ps = smooth(tau / 1.1)
+        pc = ease((tau - 0.7) / 1.4)
+        ms = reveal(self.field_s, ps)
+        mc = reveal(self.field_c, pc, soft=0.12)
+        sk = self.sketch.copy()
+        co = self.color.copy()
+        a_s = np.asarray(sk.split()[3], np.float32) / 255 * ms * (1 - mc * 0.98) * alpha
+        a_c = np.asarray(co.split()[3], np.float32) / 255 * mc * alpha
+        sk.putalpha(Image.fromarray((a_s * 255).astype(np.uint8)))
+        co.putalpha(Image.fromarray((a_c * 255).astype(np.uint8)))
+        paste(cv, sk, center, 1.0, dy)
+        paste(cv, co, center, 1.0, dy)
+
+
 class Online:
-    """Los cuatro recintos, unidos por hilos de luz dorada a la División Online."""
+    """Somos presenciales y online: los cuatro recintos, unidos por hilos de luz
+    dorada al campus en la nube (aula virtual en Canvas LMS)."""
 
     def __init__(self, campuses):
-        self.R = 108
-        self.center = (W / 2, 390)
+        self.R = L['node_r']
+        self.cloud = CloudCampus(L['cloud_w'])
+        cx, cy = L['cloud_c']
+        self.center = (cx, cy + self.cloud.size[1] * 0.05)       # los hilos entran en la fachada
         self.nodes = []
-        xs = [280, 640, 1280, 1640]
-        ys = [330, 600, 600, 330]
         S = 4
-        for (c, x, y) in zip(campuses, xs, ys):
+        for c, (x, y) in zip(campuses, L['nodes']):
             im = c.color.copy()
             im.putalpha(255)
-            side = min(im.size)
+            side = int(min(im.size) * 0.72)
             # recorte cuadrado centrado en la fachada
             l = (im.width - side) // 2
-            sq = im.crop((l, 0, l + side, side)).resize((2 * self.R * S, 2 * self.R * S), Image.LANCZOS)
+            tp = int(im.height * 0.52 - side / 2)
+            sq = im.crop((l, tp, l + side, tp + side)).resize((2 * self.R * S, 2 * self.R * S), Image.LANCZOS)
             m = Image.new('L', sq.size, 0)
             ImageDraw.Draw(m).ellipse([0, 0, sq.width - 1, sq.height - 1], fill=255)
             ring = Image.new('RGBA', sq.size, (0, 0, 0, 0))
@@ -289,85 +355,80 @@ class Online:
             dr.ellipse([3 * S, 3 * S, sq.width - 3 * S, sq.height - 3 * S], outline=GOLD + (255,), width=3 * S)
             sq.putalpha(m)
             sq = Image.alpha_composite(sq, ring).resize((2 * self.R, 2 * self.R), Image.LANCZOS)
-            lab = text_img([(c.name, INK)], font(CINZEL, 30, 500), track=2)
+            lab = text_img([(c.name, INK)], font(CINZEL, 30 if FMT == 'h' else 27, 500), track=2)
             self.nodes.append((sq, lab, (x, y)))
-        self.icon = laptop_icon()
-        self.title = name_label('División Online', 92)
-        self.sub = text_img([('Estudia desde cualquier lugar', INK)], font(CORM_I, 40, 500), track=1)
-        self.field = organic_field(77, direction=False)
+        self.title = name_label('División Online', 92 if FMT == 'h' else 84)
+        f = font(CORM_I, 46, 500)
+        self.sub = [text_img([(t, INK)], f, track=1) for t in SUB_ONLINE[FMT]]
 
     def frame(self, cv, t, alpha):
         tau = t - ONLINE0
-        dxo = TRAVEL * 0.6 * (1 - out_cubic(tau / 1.5))      # entra desde la derecha, como los recintos
+        k = 0.6 if FMT == 'h' else 0.0
+        dxo = TRAVEL * k * (1 - out_cubic(tau / 1.5))      # entra desde la derecha, como los recintos
+        dyo = 0 if FMT == 'h' else 120 * (1 - out_cubic(tau / 1.5))
         cx, cy = self.center
-        # hilos de luz: se dibujan desde cada recinto hacia el centro
+        cx += dxo
+        drift = 4 * (0.5 - ease(tau / 5.4))
+        # hilos de luz: se dibujan desde cada recinto hacia el campus en la nube
         lines = Image.new('RGBA', (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(lines)
         for i, (sq, lab, (x, y)) in enumerate(self.nodes):
-            p = smooth((tau - 0.6 - 0.15 * i) / 1.2)
+            p = smooth((tau - 1.3 - 0.15 * i) / 1.2)
             if p <= 0:
                 continue
-            # curva cuadrática suave
-            x = x + dxo
-            mx, my = (x + cx) / 2, min(y, cy) - 120 if y < cy else (y + cy) / 2 + 60
+            x, y = x + dxo, y + dyo
+            if FMT == 'h':
+                mx, my = (x + cx) / 2, (min(y, cy) - 110 if y < cy else max(y, cy) + 60)
+            else:
+                mx, my = (x + cx) / 2 + (x - cx) * 0.25, (y + cy) / 2 + 80
             pts = []
             n = 60
-            for k in range(int(n * p) + 1):
-                u = k / n
+            for kk in range(int(n * p) + 1):
+                u = kk / n
                 px = (1 - u) ** 2 * x + 2 * (1 - u) * u * mx + u * u * cx
                 py = (1 - u) ** 2 * y + 2 * (1 - u) * u * my + u * u * cy
                 pts.append((px, py))
-            for k in range(0, len(pts) - 1, 2):       # línea punteada
-                d.line([pts[k], pts[k + 1]], fill=GOLD + (230,), width=3)
+            for kk in range(0, len(pts) - 1, 2):       # línea punteada
+                d.line([pts[kk], pts[kk + 1]], fill=GOLD + (230,), width=3)
+        # halo cálido detrás del campus
+        a = smooth(tau / 1.0) * alpha
+        if a > 0:
+            glow = Image.new('L', (W, H), 0)
+            r = self.cloud.size[0] * 0.42 + 14 * math.sin(tau * 1.3)
+            gy = L['cloud_c'][1] + dyo
+            ImageDraw.Draw(glow).ellipse([cx - r, gy - r * 0.8, cx + r, gy + r * 0.8], fill=int(140 * a))
+            glow = glow.filter(ImageFilter.GaussianBlur(80))
+            gl = Image.new('RGBA', (W, H), (0xFF, 0xF2, 0xD6, 0))
+            gl.putalpha(glow)
+            cv.alpha_composite(gl)
         if alpha < 0.999:
             lines.putalpha(lines.split()[3].point(lambda v: int(v * alpha)))
         cv.alpha_composite(lines)
+        self.cloud.frame(cv, (L['cloud_c'][0] + dxo, L['cloud_c'][1] + dyo), tau, alpha,
+                         6 * math.sin(tau * 1.1))      # flota suavemente
         for i, (sq, lab, (x, y)) in enumerate(self.nodes):
-            a = smooth((tau - 0.15 * i) / 0.7) * alpha
-            drift = 4 * math.sin(tau * 0.9 + i)
-            paste(cv, sq, (x + dxo, y + drift), a)
-            paste(cv, lab, (x + dxo, y + self.R + 34 + drift), a)
-        # icono central con halo cálido
-        a = smooth((tau - 1.4) / 0.8) * alpha
-        if a > 0:
-            glow = Image.new('L', (W, H), 0)
-            r = 210 + 18 * math.sin(tau * 1.3)
-            ImageDraw.Draw(glow).ellipse([cx - r, cy - r, cx + r, cy + r], fill=int(150 * a))
-            glow = glow.filter(ImageFilter.GaussianBlur(70))
-            gl = Image.new('RGBA', (W, H), (0xFF, 0xF4, 0xDC, 0))
-            gl.putalpha(glow)
-            cv.alpha_composite(gl)
-            paste(cv, self.icon, (cx, cy), a, 4 * (0.5 - ease(tau / 5.4)))
-        paste(cv, self.title, (W / 2, 905), smooth((tau - 1.9) / 0.8) * alpha, 4 * (0.5 - ease(tau / 5.4)))
-        paste(cv, self.sub, (W / 2, 985), smooth((tau - 2.4) / 0.8) * alpha, 4 * (0.5 - ease(tau / 5.4)))
+            a = smooth((tau - 0.9 - 0.15 * i) / 0.7) * alpha
+            dr = 4 * math.sin(tau * 0.9 + i)
+            paste(cv, sq, (x + dxo, y + dyo + dr), a)
+            paste(cv, lab, (x + dxo, y + dyo + self.R + (34 if FMT == 'h' else 32) + dr), a)
+        paste(cv, self.title, (W / 2, L['title_y']), smooth((tau - 2.0) / 0.8) * alpha, drift)
+        for j, (im, yy) in enumerate(zip(self.sub, L['sub_y'])):
+            paste(cv, im, (W / 2, yy), smooth((tau - 2.5 - 0.2 * j) / 0.8) * alpha, drift)
 
 
-def laptop_icon():
-    S = 4
-    w, h = 340 * S, 240 * S
-    im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+def header_img():
+    """Encabezado del formato vertical: «Nuestras localidades» con filete dorado."""
+    t = text_img([('NUESTRAS LOCALIDADES', INK)], font(CINZEL, 50, 500), track=5)
+    im = Image.new('RGBA', (t.width, t.height + 40), (0, 0, 0, 0))
+    im.alpha_composite(t, (0, 0))
     d = ImageDraw.Draw(im)
-    lw = 5 * S
-    # pantalla
-    sx0, sy0, sx1, sy1 = 50 * S, 20 * S, 290 * S, 175 * S
-    d.rounded_rectangle([sx0, sy0, sx1, sy1], radius=14 * S, fill=IVORY + (255,), outline=INK + (255,), width=lw)
-    d.rounded_rectangle([sx0 + 16 * S, sy0 + 16 * S, sx1 - 16 * S, sy1 - 16 * S], radius=6 * S, outline=GOLD + (255,), width=2 * S)
-    # base
-    d.polygon([(20 * S, 188 * S), (320 * S, 188 * S), (306 * S, 206 * S), (34 * S, 206 * S)], fill=INK + (255,))
-    d.rounded_rectangle([140 * S, 180 * S, 200 * S, 192 * S], radius=4 * S, fill=GOLD + (255,))
-    # globo en pantalla (rojo institucional)
-    gx, gy, gr = 170 * S, 97 * S, 44 * S
-    d.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], outline=RED + (255,), width=4 * S)
-    d.ellipse([gx - gr * 0.45, gy - gr, gx + gr * 0.45, gy + gr], outline=RED + (255,), width=3 * S)
-    d.line([(gx - gr, gy), (gx + gr, gy)], fill=RED + (255,), width=3 * S)
-    for f in (-0.5, 0.5):
-        yy = gy + gr * f
-        half = gr * math.sqrt(1 - f * f)
-        d.line([(gx - half, yy), (gx + half, yy)], fill=RED + (255,), width=3 * S)
-    d.line([(gx, gy - gr), (gx, gy + gr)], fill=RED + (255,), width=3 * S)
-    # estrella navideña sobre la pantalla
-    st = (170 * S, 8 * S)
-    return im.resize((w // S, h // S), Image.LANCZOS)
+    y = t.height + 18
+    cx = im.width / 2
+    for i in range(-160, 161):
+        tt = 1 - abs(i) / 160
+        d.line([(cx + i, y - 1.2 * tt), (cx + i, y + 1.2 * tt)], fill=GOLD + (int(255 * tt ** 0.6),))
+    d.polygon([(cx, y - 7), (cx + 7, y), (cx, y + 7), (cx - 7, y)], fill=GOLD + (255,))
+    return im
 
 
 # ------------------------------------------------------------------ cierre
@@ -375,9 +436,9 @@ class Final:
     def __init__(self):
         logo = Image.open(os.path.join(A, 'logo_dewey_1200ppi.png')).convert('RGBA')
         logo = logo.crop(logo.getbbox())
-        lw = 600
+        lw = L['logo'][0]
         self.logo = logo.resize((lw, round(logo.height * lw / logo.width)), Image.LANCZOS)   # proporcional
-        f = font(CORM, 58, 500)
+        f = font(CORM, 58 if FMT == 'h' else 60, 500)
         self.l1 = text_img([('Todos somos Dewey.', INK)], f, 1)
         self.l2 = text_img([('Todos merecemos lo mejor.', INK)], f, 1)
         self.nav = text_img([('Feliz Navidad', RED)], font(CORM_I, 92, 600), 1)
@@ -385,10 +446,10 @@ class Final:
     def frame(self, cv, t):
         out = 1 - smooth((t - END_FADE) / (DURATION - END_FADE - 0.05))
         dy = lambda t0: 6 * (0.5 - ease((t - t0) / 6))
-        paste(cv, self.logo, (W / 2, 330), smooth((t - LOGO_IN) / 0.9) * out)
-        paste(cv, self.l1, (W / 2, 580), smooth((t - TXT_IN) / 0.8) * out, dy(TXT_IN))
-        paste(cv, self.l2, (W / 2, 650), smooth((t - TXT_IN - 0.35) / 0.8) * out, dy(TXT_IN))
-        paste(cv, self.nav, (W / 2, 790), smooth((t - NAV_IN) / 0.9) * out, dy(NAV_IN))
+        paste(cv, self.logo, (W / 2, L['logo'][1]), smooth((t - LOGO_IN) / 0.9) * out)
+        paste(cv, self.l1, (W / 2, L['l1']), smooth((t - TXT_IN) / 0.8) * out, dy(TXT_IN))
+        paste(cv, self.l2, (W / 2, L['l2']), smooth((t - TXT_IN - 0.35) / 0.8) * out, dy(TXT_IN))
+        paste(cv, self.nav, (W / 2, L['nav']), smooth((t - NAV_IN) / 0.9) * out, dy(NAV_IN))
 
 
 # ------------------------------------------------------------------ main render
@@ -398,9 +459,13 @@ class Renderer:
         self.campus = [CampusLayer(k, n, c, 10 + i) for i, (k, n, c) in enumerate(CAMPUS)]
         self.online = Online(self.campus)
         self.final = Final()
+        self.header = header_img() if L['header'] else None
 
     def frame(self, t):
         cv = self.paper.copy()
+        if self.header is not None:
+            ha = smooth((t - 0.3) / 0.9) * (1 - smooth((t - (FINAL0 - 0.6)) / 0.8))
+            paste(cv, self.header, (W / 2, L['header']), ha)
         for i, c in enumerate(self.campus):
             t0 = i * STEP
             tau = t - t0
@@ -415,20 +480,10 @@ class Renderer:
         return cv.convert('RGB')
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.path.join(HERE, 'output'))
-    ap.add_argument('--stills', default='')
-    args = ap.parse_args()
-    os.makedirs(args.out, exist_ok=True)
+def render(fmt, outdir, wav):
+    setup(fmt)
     R = Renderer()
-    if args.stills:
-        for s in args.stills.split(','):
-            R.frame(float(s)).save(os.path.join(args.out, f'still_{float(s):05.2f}.png'))
-        return
-    wav = os.path.join(args.out, '_music.wav')
-    subprocess.run([sys.executable, os.path.join(HERE, 'music_localidades.py'), wav], check=True)
-    out = os.path.join(args.out, 'DU_Localidades_Navidad_2026_1920x1080.mp4')
+    out = os.path.join(outdir, f'DU_Localidades_Navidad_2026_{W}x{H}.mp4')
     cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS),
            '-i', '-', '-i', wav, '-map', '0:v', '-map', '1:a',
            '-vf', 'scale=out_color_matrix=bt709:out_range=tv',
@@ -441,12 +496,35 @@ def main():
     for i in range(n):
         p.stdin.write(R.frame(i / FPS).tobytes())
         if i % 90 == 0:
-            print(f'  {i}/{n}', flush=True)
+            print(f'  [{fmt}] {i}/{n}', flush=True)
     p.stdin.close()
     if p.wait():
         sys.exit('ffmpeg failed')
-    os.remove(wav)
     print('listo ->', out)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--fmt', default='both', choices=['h', 'v', 'both'])
+    ap.add_argument('--out', default=os.path.join(HERE, 'output'))
+    ap.add_argument('--stills', default='')
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    fmts = ['h', 'v'] if args.fmt == 'both' else [args.fmt]
+    if not os.path.exists(os.path.join(A, 'campus', 'online_nube.png')):
+        subprocess.run([sys.executable, os.path.join(HERE, 'draw_cloud_campus.py')], check=True)
+    if args.stills:
+        for fmt in fmts:
+            setup(fmt)
+            R = Renderer()
+            for s in args.stills.split(','):
+                R.frame(float(s)).save(os.path.join(args.out, f'still_{fmt}_{float(s):05.2f}.png'))
+        return
+    wav = os.path.join(args.out, '_music.wav')
+    subprocess.run([sys.executable, os.path.join(HERE, 'music_localidades.py'), wav], check=True)
+    for fmt in fmts:
+        render(fmt, args.out, wav)
+    os.remove(wav)
 
 
 if __name__ == '__main__':
