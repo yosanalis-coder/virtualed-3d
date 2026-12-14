@@ -32,15 +32,37 @@ GRAPHITE = (0x5A, 0x52, 0x4A)
 
 CAMPUS = [  # archivo, nombre, línea de recorte (quita la placa con el nombre)
     ('carolina', 'Carolina', 400),
-    ('hato_rey', 'Hato Rey', 505),
+    ('hato_rey_acuarela', 'Hato Rey', None),   # desde la foto real (stylize_hato_rey.py)
     ('manati', 'Manatí', 495),
     ('juana_diaz', 'Juana Díaz', 520),
 ]
-SEG, OVL = 4.6, 0.7                 # duración por recinto y encadenado
+SEG, OVL = 5.1, 1.2                 # duración por recinto y encadenado (viaje lateral continuo)
+TRAVEL = 420                        # px que recorre cada ilustración al entrar/salir
 STEP = SEG - OVL                    # 3.9
 ONLINE0, ONLINE1 = 4 * STEP, 4 * STEP + 5.4      # 15.6 – 21.0
 FINAL0 = 20.3
 LOGO_IN, TXT_IN, NAV_IN, END_FADE = 21.0, 21.8, 22.6, 27.3
+
+
+def out_cubic(x):
+    x = min(1.0, max(0.0, x)); return 1 - (1 - x) ** 3
+
+
+def in_cubic(x):
+    x = min(1.0, max(0.0, x)); return x ** 3
+
+
+def shift(m, dx):
+    """Desplaza una máscara con la ilustración (el revelado viaja con ella)."""
+    k = int(round(dx))
+    if k == 0:
+        return m
+    out = np.zeros_like(m)
+    if k > 0:
+        out[:, k:] = m[:, :-k]
+    else:
+        out[:, :k] = m[:, -k:]
+    return out
 
 
 def smooth(x):
@@ -104,18 +126,19 @@ def reveal(field, p, soft=0.07):
 
 # ------------------------------------------------------------------ campus layers
 def pencil(img):
-    """Boceto a lápiz de la propia ilustración (color dodge clásico)."""
+    """Boceto a lápiz de la propia ilustración (color dodge clásico).
+    Devuelve SOLO el trazo (grafito con transparencia), para que al entrar
+    se dibuje encima de la escena anterior sin taparla con papel."""
     g = ImageOps.grayscale(img)
     inv = ImageOps.invert(g).filter(ImageFilter.GaussianBlur(5))
     ga = np.asarray(g, np.float32)
     ia = np.asarray(inv, np.float32)
     dodge = np.clip(ga * 255 / (255 - ia + 1), 0, 255)
-    dodge = 255 - (255 - dodge) * 1.35                  # trazo más presente
-    s = np.clip(dodge, 0, 255) / 255
-    paper_c = np.array(IVORY, np.float32)
-    lead = np.array(GRAPHITE, np.float32)
-    rgb = paper_c * s[..., None] + lead * (1 - s[..., None])
-    return Image.fromarray(rgb.clip(0, 255).astype(np.uint8))
+    dark = np.clip((255 - dodge) / 255 * 1.6, 0, 1)
+    rgba = np.zeros(ga.shape + (4,), np.uint8)
+    rgba[..., :3] = GRAPHITE
+    rgba[..., 3] = (dark * 255).astype(np.uint8)
+    return Image.fromarray(rgba, 'RGBA')
 
 
 def feather_mask(w, h, edge=70):
@@ -134,26 +157,34 @@ ART_CY = 470
 
 class CampusLayer:
     def __init__(self, key, name, crop, seed):
-        im = Image.open(os.path.join(A, 'campus', key + '.webp')).convert('RGB')
-        im = im.crop((0, 0, im.width, crop))
+        path = os.path.join(A, 'campus', key + ('.webp' if crop else '.png'))
+        src = Image.open(path)
+        own_alpha = src.mode == 'RGBA'
+        im = src.convert('RGB')
+        if crop:
+            im = im.crop((0, 0, im.width, crop))
         k = min(BOX[0] / im.width, BOX[1] / im.height)
         size = (round(im.width * k), round(im.height * k))
         big = im.resize(size, Image.LANCZOS).filter(ImageFilter.UnsharpMask(1.2, 40, 2))
         self.size = size
         self.color = big.convert('RGBA')
-        self.sketch = pencil(big).convert('RGBA')
+        self.sketch = pencil(big)
         fm = feather_mask(*size, edge=80)
+        if own_alpha:
+            oa = src.split()[3].resize(size, Image.LANCZOS)
+            fm = Image.fromarray((np.asarray(fm, np.float32) * np.asarray(oa, np.float32) / 255).astype(np.uint8))
         self.color.putalpha(fm)
-        self.sketch.putalpha(fm)
+        self.sketch.putalpha(Image.fromarray((np.asarray(self.sketch.split()[3], np.float32)
+                                              * np.asarray(fm, np.float32) / 255).astype(np.uint8)))
         self.name = name
         self.field_s = organic_field(seed)
         self.field_c = organic_field(seed + 100, direction=False) * 0.6 + organic_field(seed + 50) * 0.4
         self.label = name_label(name)
 
-    def place(self, layer, push):
+    def place(self, layer, push, dx=0.0):
         """Coloca la capa centrada con un empuje de cámara sub-píxel."""
         z = 1 + push
-        cx, cy = W / 2, ART_CY
+        cx, cy = W / 2 + dx, ART_CY
         a = 1 / z
         ox = cx - self.size[0] / 2 * z
         oy = cy - self.size[1] / 2 * z
@@ -162,13 +193,16 @@ class CampusLayer:
         return t
 
     def frame(self, cv, tau, alpha):
-        push = 0.045 * ease(tau / SEG)
+        push = 0.05 * ease(tau / SEG)
+        out_p = (tau - (SEG - OVL)) / OVL
+        dx = (TRAVEL * (1 - out_cubic(tau / 1.5)) - 70 * tau / SEG
+              - TRAVEL * in_cubic(out_p))
         ps = smooth(tau / 1.1)                        # el lápiz dibuja
         pc = ease((tau - 0.8) / 1.4)                 # la acuarela se asienta
-        sk = self.place(self.sketch, push)
-        co = self.place(self.color, push)
-        ms = reveal(self.field_s, ps) * alpha
-        mc = reveal(self.field_c, pc, soft=0.12)
+        sk = self.place(self.sketch, push, dx)
+        co = self.place(self.color, push, dx)
+        ms = shift(reveal(self.field_s, ps), dx) * alpha
+        mc = shift(reveal(self.field_c, pc, soft=0.12), dx)
         a_s = np.asarray(sk.split()[3], np.float32) / 255 * ms * (1 - mc * 0.98)
         a_c = np.asarray(co.split()[3], np.float32) / 255 * mc * alpha
         sk.putalpha(Image.fromarray((a_s * 255).astype(np.uint8)))
@@ -176,7 +210,7 @@ class CampusLayer:
         cv.alpha_composite(sk)
         cv.alpha_composite(co)
         la = smooth((tau - 1.4) / 0.8) * alpha
-        paste(cv, self.label, (W / 2, 952), la, 5 * (0.5 - ease(tau / SEG)))
+        paste(cv, self.label, (W / 2 + dx * 0.55, 952), la, 5 * (0.5 - ease(tau / SEG)))
 
 
 # ------------------------------------------------------------------ type
@@ -264,6 +298,7 @@ class Online:
 
     def frame(self, cv, t, alpha):
         tau = t - ONLINE0
+        dxo = TRAVEL * 0.6 * (1 - out_cubic(tau / 1.5))      # entra desde la derecha, como los recintos
         cx, cy = self.center
         # hilos de luz: se dibujan desde cada recinto hacia el centro
         lines = Image.new('RGBA', (W, H), (0, 0, 0, 0))
@@ -273,6 +308,7 @@ class Online:
             if p <= 0:
                 continue
             # curva cuadrática suave
+            x = x + dxo
             mx, my = (x + cx) / 2, min(y, cy) - 120 if y < cy else (y + cy) / 2 + 60
             pts = []
             n = 60
@@ -289,8 +325,8 @@ class Online:
         for i, (sq, lab, (x, y)) in enumerate(self.nodes):
             a = smooth((tau - 0.15 * i) / 0.7) * alpha
             drift = 4 * math.sin(tau * 0.9 + i)
-            paste(cv, sq, (x, y + drift), a)
-            paste(cv, lab, (x, y + self.R + 34 + drift), a)
+            paste(cv, sq, (x + dxo, y + drift), a)
+            paste(cv, lab, (x + dxo, y + self.R + 34 + drift), a)
         # icono central con halo cálido
         a = smooth((tau - 1.4) / 0.8) * alpha
         if a > 0:

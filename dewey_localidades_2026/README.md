@@ -8,7 +8,7 @@ python3 render.py                # video completo
 python3 render.py --stills 3.4,18.5,24   # fotogramas de control
 ```
 
-* Recintos: Carolina, Hato Rey, Manatí, Juana Díaz. Se usan las ilustraciones de referencia (`assets/campus/`) sin regenerarlas, sin la placa con el nombre (recortada) y con el nombre en tipografía nueva. Efecto: boceto a lápiz (generado de la propia ilustración) → acuarela.
+* Recintos: Carolina, Manatí y Juana Díaz usan las ilustraciones de referencia (`assets/campus/`) sin regenerarlas. Hato Rey se crea desde la foto real (`stylize_hato_rey.py`, procesamiento de imagen sin IA) para que la estructura sea fiel. Efecto: boceto a lápiz → acuarela, con viaje lateral continuo entre recintos.
 * División Online: tarjeta con iconografía vectorial que conecta los cuatro recintos.
 * Logo: vector oficial `assets/Logo_Dewey_University_Libretas.pdf`, rasterizado a 1200 ppi y reducido proporcionalmente.
 * Música original: `music_localidades.py` (piano, cuerdas, cuatro; Re mayor).
