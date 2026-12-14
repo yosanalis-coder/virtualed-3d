@@ -241,22 +241,21 @@ def text_block(lines, rule=True, glow=0.55, pad=60):
     return Image.alpha_composite(halo, txt)
 
 
+# Cada mensaje en dos líneas: la primera en rojo institucional, la segunda en negro cálido.
+SPLITS = {
+    'Celebremos lo vivido.': ('Celebremos', 'lo vivido.'),
+    'Agradezcamos lo aprendido.': ('Agradezcamos', 'lo aprendido.'),
+    'Abracemos lo que está por venir.': ('Abracemos lo que', 'está por venir.'),
+    'Sigamos transformando vidas.': ('Sigamos', 'transformando vidas.'),
+}
+
+
 def message_layer(text, fmt):
     big = 60 if fmt == 'h' else 58
     f = font(CINZEL, big, 500)
-    if (fmt == 'v' and len(text) > 24) or (fmt == 'h' and text.startswith(('Agradezcamos', 'Abracemos'))):
-        words = text.split()
-        best = None
-        for k in range(1, len(words)):
-            a, b = ' '.join(words[:k]), ' '.join(words[k:])
-            sc = abs(len(a) - len(b))
-            if best is None or sc < best[0]:
-                best = (sc, a, b)
-        rows = [best[1], best[2]]
-    else:
-        rows = [text]
-    ink = INK_ON_VIDEO if fmt == 'h' else GRAY
-    lines = [{'runs': [(r, ink)], 'font': f, 'track': 3, 'gap': 8} for r in rows]
+    first, second = SPLITS[text]
+    lines = [{'runs': [(first, RED)], 'font': f, 'track': 3, 'gap': 8},
+             {'runs': [(second, INK_ON_VIDEO)], 'font': f, 'track': 3, 'gap': 8}]
     return text_block(lines, rule=True)
 
 
@@ -273,7 +272,7 @@ def final_layers(fmt):
 
 # posiciones (centro del bloque, en px de salida) — espacio negativo de cada escena
 POS = {
-    'h': [(1395, 300), (360, 190), (1270, 215), (960, 150)],
+    'h': [(1395, 300), (360, 190), (1270, 215), (960, 175)],
     'v': [(540, 330), (540, 330), (540, 330), (540, 330)],
 }
 DRIFT = 7.0   # px de deriva vertical casi imperceptible durante toda la vida del texto
