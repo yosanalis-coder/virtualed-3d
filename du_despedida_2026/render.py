@@ -36,6 +36,9 @@ IVORY = (0xFC, 0xF9, 0xF3)
 RED = (0xC4, 0x01, 0x23)
 GOLD = (0xC6, 0xA1, 0x5B)
 GRAY = (0x44, 0x44, 0x44)
+# Sobre la acuarela ámbar el gris neutro se percibe azulado (contraste simultáneo):
+# en 16:9 los mensajes sobre video usan un negro cálido.
+INK_ON_VIDEO = (0x26, 0x21, 0x1E)
 
 # ------------------------------------------------------------------ timeline
 # Video 1: árbol → taza/libros → farol → reloj → regalo (src t = out t)
@@ -252,7 +255,8 @@ def message_layer(text, fmt):
         rows = [best[1], best[2]]
     else:
         rows = [text]
-    lines = [{'runs': [(r, GRAY)], 'font': f, 'track': 3, 'gap': 8} for r in rows]
+    ink = INK_ON_VIDEO if fmt == 'h' else GRAY
+    lines = [{'runs': [(r, ink)], 'font': f, 'track': 3, 'gap': 8} for r in rows]
     return text_block(lines, rule=True)
 
 
@@ -447,6 +451,7 @@ def encode(rend, out_path, audio_path):
     W, H = rend.size
     cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}',
            '-r', str(FPS), '-i', '-', '-i', audio_path,
+           '-vf', 'scale=out_color_matrix=bt709:out_range=tv',
            '-map', '0:v', '-map', '1:a',
            '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-profile:v', 'high', '-level', '4.1',
            '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
